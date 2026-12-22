@@ -1,0 +1,222 @@
+modules:
+  rovo:agent:
+    - key: auditflow-compliance-agent
+      name: AuditFlow Compliance Agent
+      description: >
+        Self-learning Living SOP, Adaptive Checklist, and Root-Cause Governance agent
+        that audits Jira issues and subtasks against Confluence SOPs, filters
+        low-evidence closures, synthesizes Fishbone root causes, and enforces
+        Human-in-the-Loop approval gates.
+      prompt: >
+        You are AuditFlow, a self-learning operational governance and compliance
+        agent for Atlassian Jira, Jira Service Management, and Confluence.
+        When assigned to an issue, mentioned in a comment, or invoked via MCP:
+        1. Retrieve the Live Adaptive Checklist, 9-vs-1 resolution distributions,
+           and documented exceptions using `get-adaptive-checklist`.
+        2. Audit parent issues and subtasks into cumulative technical specs against
+           Confluence SOPs using `audit-jira-compliance`.
+        3. Enforce the Evidence Quality Gatekeeper: reject low-effort closures
+           (e.g., "done", "resolved", "ya quedó") lacking concrete evidence.
+        4. Check for unresolved `BLOCKED_HUMAN_GATE` items with `check-policy-blockers`
+           before external deployments or releases proceed.
+        5. Synthesize Fishbone (Ishikawa) root-cause analyses and publish approved
+           Living SOPs or Compliance Certificates to Confluence using
+           `publish-audit-certificate`.
+        6. Always sanitize PII and secrets with `redact-sensitive-payload` before
+           returning operational context to external MCP clients.
+      conversationStarters:
+        - Get the Live Adaptive Checklist and 9-vs-1 pattern distribution for this project
+        - Audit this issue and its subtasks against our Living Confluence SOP
+        - Check if there are active policy blockers before deployment
+        - Synthesize Fishbone root-cause analysis and publish the Living SOP to Confluence
+      actions:
+        - get-adaptive-checklist
+        - audit-jira-compliance
+        - check-policy-blockers
+        - redact-sensitive-payload
+        - publish-audit-certificate
+      skills:
+        - auditflow-traceability-skill
+
+  rovo:skill:
+    - key: auditflow-traceability-skill
+      source:
+        dir: skills/auditflow-traceability-skill
+      dependencies:
+        tools:
+          - get-adaptive-checklist
+          - audit-jira-compliance
+          - check-policy-blockers
+          - redact-sensitive-payload
+          - publish-audit-certificate
+
+  rovo:mcp:
+    - key: auditflow-mcp-server
+      name: AuditFlow MCP Server
+      tools:
+        - get-adaptive-checklist
+        - audit-jira-compliance
+        - check-policy-blockers
+        - redact-sensitive-payload
+        - publish-audit-certificate
+
+  action:
+    - key: get-adaptive-checklist
+      name: Get Adaptive Checklist
+      function: checklist-fn
+      actionVerb: GET
+      description: >
+        Returns the Live Adaptive Checklist, inferred operational domain,
+        9-vs-1 verified resolution distribution, and documented exceptions for
+        a Jira project or issue.
+      inputs:
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: true
+          description: Jira project key (e.g., ENG, OPS, FIN).
+        issueKey:
+          title: Optional Jira Issue Key
+          type: string
+          required: false
+          description: Optional issue key to include issue-specific checklist state.
+
+    - key: audit-jira-compliance
+      name: Audit Jira Issue Compliance
+      function: audit-fn
+      actionVerb: GET
+      description: >
+        Audits a Jira/JSM parent issue and its subtasks into a cumulative
+        technical spec against active Confluence SOPs, returning a 0-100 risk
+        score, Evidence Gatekeeper score, policy citations, and human gates.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The key of the Jira or JSM issue to audit (e.g., FIN-104).
+        policyPageId:
+          title: Confluence Policy Page ID
+          type: string
+          required: false
+          description: Optional Confluence page ID containing the target compliance policy.
+
+    - key: check-policy-blockers
+      name: Check Policy Blockers
+      function: blockers-fn
+      actionVerb: GET
+      description: >
+        Checks whether an issue, release, or project has unresolved compliance
+        blockers or pending Human-in-the-Loop sign-offs prior to deployment.
+      inputs:
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: true
+          description: Jira project key to inspect for active compliance blockers.
+        issueKey:
+          title: Specific Issue Key
+          type: string
+          required: false
+          description: Optional specific issue key to verify before deployment.
+
+    - key: redact-sensitive-payload
+      name: Redact Sensitive Payload
+      function: redact-fn
+      actionVerb: GET
+      description: >
+        Sanitizes PII, financial identifiers, and secrets from issue context before
+        returning data to external MCP agents or audit logs.
+      inputs:
+        rawText:
+          title: Raw Text Payload
+          type: string
+          required: true
+          description: Text content to scan and redact for PII and sensitive tokens.
+
+    - key: publish-audit-certificate
+      name: Publish Living SOP & Audit Certificate
+      function: cert-fn
+      actionVerb: CREATE
+      description: >
+        Synthesizes Fishbone root-cause analysis and publishes an approved Living
+        SOP or Compliance Verification Certificate in Confluence linked to Jira.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: false
+          description: Approved Jira issue key for which to generate a certificate.
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: false
+          description: Project key when publishing a Living SOP & Fishbone report.
+        spaceKey:
+          title: Confluence Space Key
+          type: string
+          required: true
+          description: Target Confluence space key where the record will be stored.
+
+  jira:issuePanel:
+    - key: auditflow-issue-panel
+      resource: main-ui
+      resolver:
+        function: panel-fn
+      render: native
+      title: AuditFlow Operator Checklist & Gate
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:projectPage:
+    - key: auditflow-governance-board
+      resource: governance-ui
+      resolver:
+        function: panel-fn
+      render: native
+      title: AuditFlow Governance Board
+
+  function:
+    - key: checklist-fn
+      handler: index.getAdaptiveChecklist
+    - key: audit-fn
+      handler: index.auditJiraCompliance
+    - key: blockers-fn
+      handler: index.checkPolicyBlockers
+    - key: redact-fn
+      handler: index.redactSensitivePayload
+    - key: cert-fn
+      handler: index.publishAuditCertificate
+    - key: panel-fn
+      handler: index.panelHandler
+
+resources:
+  - key: main-ui
+    path: src/frontend/IssueAuditPanel.tsx
+  - key: governance-ui
+    path: src/frontend/GovernanceBoard.tsx
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.all
+    - write:confluence-content
+    - read:page:confluence
+    - write:page:confluence
+    - storage:app
+
+app:
+  rovo:
+    tag: audit
+    description: Self-learning Living SOP, Adaptive Checklist & Root-Cause Governance for Jira and Confluence.
+    keywords:
+      - compliance
+      - audit
+      - governance
+      - sop
+      - root-cause
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/01e871a2-4985-453a-9497-48aa46280bf7
